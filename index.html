@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>تجربة لقطة الموقع — المرحلة 0</title>
+<style>
+  :root { --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --line:#e5e5e5; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background:#fafafa; color:#171717; line-height:1.6; }
+  main { max-width: 480px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 1.25rem; margin: 0 0 4px; }
+  .sub { color:#525252; font-size:.9rem; margin:0 0 16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+  button { width:100%; font: inherit; font-size:1.1rem; font-weight:700; padding:16px; border-radius:12px; border:0; background:#171717; color:#fff; }
+  button:disabled { opacity:.5; }
+  .secondary { background:#fff; color:#171717; border:1px solid #d4d4d4; font-size:.95rem; padding:10px; margin-top:8px; }
+  dl { display:grid; grid-template-columns: auto 1fr; gap:4px 12px; margin:0; font-size:.95rem; }
+  dt { color:#525252; } dd { margin:0; direction:ltr; text-align:right; font-variant-numeric: tabular-nums; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:99px; font-size:.85rem; font-weight:700; color:#fff; }
+  .ok { background:var(--ok); } .warn { background:var(--warn); } .bad { background:var(--bad); }
+  ol.log { margin:0; padding-inline-start:20px; font-size:.85rem; color:#404040; }
+  .help { font-size:.9rem; } .help h3 { font-size:.95rem; margin:8px 0 2px; }
+  a { color:#1d4ed8; }
+</style>
+</head>
+<body>
+<main>
+  <h1>تجربة لقطة الموقع</h1>
+  <p class="sub">نفس قواعد شاشة المندوب: مهلة 15 ثانية، لحد 3 محاولات، والدقة أسوأ من 200 متر تتسجل "دقة منخفضة".</p>
+
+  <div class="card" id="env"></div>
+
+  <button id="snap">📍 خد لقطة الموقع</button>
+
+  <div class="card" id="result" hidden></div>
+  <div class="card" id="logCard" hidden><strong>المحاولات</strong><ol class="log" id="log"></ol></div>
+  <div class="card help" id="help" hidden></div>
+
+  <button class="secondary" id="copy" hidden>📋 انسخي النتيجة وابعتيها</button>
+</main>
+
+<script>
+// القواعد من القسم 6 (ج) في ملف المعمارية
+const TIMEOUT_MS = 15000;
+const MAX_ATTEMPTS = 3;
+const LOW_ACCURACY_M = 200;
+
+const $ = (id) => document.getElementById(id);
+const ua = navigator.userAgent;
+const platform = /iPhone|iPad|iPod/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : "غير موبايل";
+const browser = /CriOS/.test(ua) ? "Chrome (iOS)" : /FxiOS/.test(ua) ? "Firefox (iOS)" : /SamsungBrowser/.test(ua) ? "Samsung Internet"
+  : /Edg/.test(ua) ? "Edge" : /Chrome/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : /Firefox/.test(ua) ? "Firefox" : "غير معروف";
+
+let report = { platform, browser, secure: window.isSecureContext, attempts: [], final: null };
+
+$("env").innerHTML = `<dl>
+  <dt>الجهاز</dt><dd>${platform}</dd>
+  <dt>المتصفح</dt><dd>${browser}</dd>
+  <dt>اتصال آمن HTTPS</dt><dd>${window.isSecureContext ? '<span class="badge ok">نعم</span>' : '<span class="badge bad">لا — الموقع مش هيشتغل</span>'}</dd>
+  <dt>دعم الموقع</dt><dd>${"geolocation" in navigator ? '<span class="badge ok">موجود</span>' : '<span class="badge bad">مش موجود</span>'}</dd>
+</dl>`;
+
+function getOnce() {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ ok: true, ms: Date.now() - started, lat: p.coords.latitude, lng: p.coords.longitude,
+                       accuracy: Math.round(p.coords.accuracy), deviceTime: new Date(p.timestamp).toISOString() }),
+      (e) => resolve({ ok: false, ms: Date.now() - started, code: e.code, message: e.message }),
+      { enableHighAccuracy: true, timeout: TIMEOUT_MS, maximumAge: 0 }
+    );
+  });
+}
+
+const errName = { 1: "رفض الإذن", 2: "الموقع مش متاح", 3: "انتهت المهلة (15 ثانية)" };
+
+function logLine(i, r) {
+  const li = document.createElement("li");
+  li.textContent = r.ok
+    ? `محاولة ${i}: دقة ${r.accuracy} م — ${(r.ms / 1000).toFixed(1)} ث`
+    : `محاولة ${i}: ${errName[r.code] || "خطأ"} — ${(r.ms / 1000).toFixed(1)} ث`;
+  $("log").appendChild(li);
+  $("logCard").hidden = false;
+}
+
+function showHelp() {
+  $("help").hidden = false;
+  $("help").innerHTML = `<strong>إذن الموقع مقفول. إزاي تفتحيه:</strong>
+    <h3>iPhone (Safari)</h3>
+    الإعدادات ← الخصوصية والأمان ← خدمات الموقع ← تأكدي إنها شغالة، وبعدين "مواقع Safari" ← "أثناء الاستخدام". وبعدها اضغطي "aA" جنب العنوان ← إعدادات الموقع ← الموقع ← سماح.
+    <h3>أندرويد (Chrome)</h3>
+    اضغطي على القفل جنب العنوان ← الأذونات ← الموقع ← سماح. ولو مش ظاهر: تأكدي إن الموقع (GPS) شغال من الشريط اللي فوق.
+    <p>بعد ما تفتحيه، حدّثي الصفحة وجربي تاني.</p>`;
+}
+
+$("snap").onclick = async () => {
+  $("snap").disabled = true;
+  $("log").innerHTML = ""; $("help").hidden = true; $("result").hidden = true;
+  report.attempts = []; report.final = null;
+
+  let best = null;
+  for (let i = 1; i <= MAX_ATTEMPTS; i++) {
+    $("snap").textContent = `⏳ محاولة ${i} من ${MAX_ATTEMPTS}…`;
+    const r = await getOnce();
+    report.attempts.push(r);
+    logLine(i, r);
+    if (!r.ok && r.code === 1) { showHelp(); break; }       // رفض الإذن: مفيش فايدة نعيد
+    if (r.ok && (!best || r.accuracy < best.accuracy)) best = r;
+    if (best && best.accuracy <= LOW_ACCURACY_M) break;     // دقة كويسة: نكتفي
+  }
+
+  if (best) {
+    const low = best.accuracy > LOW_ACCURACY_M;
+    report.final = { ...best, lowAccuracy: low, serverTime: new Date().toISOString() };
+    const maps = `https://www.google.com/maps?q=${best.lat},${best.lng}`;
+    $("result").hidden = false;
+    $("result").innerHTML = `<p style="margin:0 0 8px">${low ? '<span class="badge warn">دقة منخفضة</span>' : '<span class="badge ok">اللقطة اتسجلت</span>'}</p>
+      <dl>
+        <dt>خط العرض</dt><dd>${best.lat.toFixed(6)}</dd>
+        <dt>خط الطول</dt><dd>${best.lng.toFixed(6)}</dd>
+        <dt>الدقة</dt><dd>±${best.accuracy} م</dd>
+        <dt>وقت الجهاز</dt><dd>${new Date(best.deviceTime).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" })}</dd>
+        <dt>أخدت</dt><dd>${(best.ms / 1000).toFixed(1)} ث</dd>
+      </dl>
+      <p style="margin:10px 0 0"><a href="${maps}" target="_blank" rel="noopener">افتح في الخرائط ↗</a></p>`;
+  }
+
+  $("copy").hidden = false;
+  $("snap").disabled = false;
+  $("snap").textContent = "📍 خد لقطة تانية";
+};
+
+$("copy").onclick = async () => {
+  // من غير الإحداثيات نفسها: الدقة والوقت كفاية للتقرير، والموقع الفعلي يفضل على موبايلك
+  const safe = { ...report, attempts: report.attempts.map(({ lat, lng, ...r }) => r),
+                 final: report.final && (({ lat, lng, ...r }) => r)(report.final) };
+  const text = "نتيجة تجربة GPS:\n" + JSON.stringify(safe, null, 2);
+  try { await navigator.clipboard.writeText(text); $("copy").textContent = "✅ اتنسخت"; }
+  catch { prompt("انسخي النص ده:", text); }
+};
+</script>
+</body>
+</html>
